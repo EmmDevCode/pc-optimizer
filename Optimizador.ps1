@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    emmdevcode PC Optimizer v2.1
+    emmdevcode PC Optimizer v2.2
     Interfaz grafica para optimizar Windows 10 / 11 en equipos con pocos recursos.
     - Todo lo que cambia se respalda en C:\ProgramData\OptimizadorPC\respaldo.json y se puede deshacer.
     - No toca Windows Update, Defender, firewall, red, audio ni drivers.
@@ -12,7 +12,7 @@
 $Brand = @{
     Name    = 'emmdevcode'
     App     = 'PC Optimizer'
-    Version = '2.1'
+    Version = '2.2'
     Contact = ''     # tu WhatsApp / Instagram / correo: aparece en el reporte del cliente
 }
 
@@ -31,6 +31,44 @@ if (-not $Script:Snapshot) {
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+
+# ---------- pantalla de carga (aparece al instante mientras se arma la ventana principal)
+$Script:StartClock = [Diagnostics.Stopwatch]::StartNew()
+$Script:Splash = $null
+if (-not $Script:Snapshot) {
+    try {
+        $bc = New-Object System.Windows.Media.BrushConverter
+        $sp = New-Object System.Windows.Window
+        $sp.WindowStyle = 'None'; $sp.ResizeMode = 'NoResize'; $sp.Width = 340; $sp.Height = 180
+        $sp.WindowStartupLocation = 'CenterScreen'; $sp.Title = "$($Brand.Name) $($Brand.App)"
+        $sp.Background = $bc.ConvertFromString('#0B0D12')
+        $frame = New-Object System.Windows.Controls.Border
+        $frame.BorderBrush = $bc.ConvertFromString('#2A3242'); $frame.BorderThickness = 1
+        $stack = New-Object System.Windows.Controls.StackPanel
+        $stack.VerticalAlignment = 'Center'; $stack.HorizontalAlignment = 'Center'
+        $logo = New-Object System.Windows.Controls.Border
+        $logo.Width = 54; $logo.Height = 54; $logo.CornerRadius = New-Object System.Windows.CornerRadius 14
+        $logo.Background = New-Object System.Windows.Media.LinearGradientBrush ([System.Windows.Media.Color]::FromRgb(0x8B, 0x5C, 0xF6)), ([System.Windows.Media.Color]::FromRgb(0x3B, 0x82, 0xF6)), 45.0
+        $lt = New-Object System.Windows.Controls.TextBlock
+        $lt.Text = '</>'; $lt.FontFamily = New-Object System.Windows.Media.FontFamily 'Consolas'; $lt.FontSize = 19
+        $lt.FontWeight = [System.Windows.FontWeights]::Bold; $lt.Foreground = [System.Windows.Media.Brushes]::White
+        $lt.HorizontalAlignment = 'Center'; $lt.VerticalAlignment = 'Center'
+        $logo.Child = $lt
+        $t1 = New-Object System.Windows.Controls.TextBlock
+        $t1.Text = $Brand.Name; $t1.FontSize = 18; $t1.FontWeight = [System.Windows.FontWeights]::Bold
+        $t1.Foreground = $bc.ConvertFromString('#C4B5FD'); $t1.HorizontalAlignment = 'Center'; $t1.Margin = '0,12,0,0'
+        $t2 = New-Object System.Windows.Controls.TextBlock
+        $t2.Text = "Cargando $($Brand.App)..."; $t2.FontSize = 12; $t2.Foreground = $bc.ConvertFromString('#8E98A8')
+        $t2.HorizontalAlignment = 'Center'; $t2.Margin = '0,4,0,0'
+        [void]$stack.Children.Add($logo); [void]$stack.Children.Add($t1); [void]$stack.Children.Add($t2)
+        $frame.Child = $stack
+        $sp.Content = $frame
+        $sp.Show()
+        $sp.Dispatcher.Invoke([action] {}, [System.Windows.Threading.DispatcherPriority]::Background)
+        $Script:Splash = $sp
+    } catch {}
+}
+function Close-Splash { if ($Script:Splash) { try { $Script:Splash.Close() } catch {}; $Script:Splash = $null } }
 
 $Sync = [hashtable]::Synchronized(@{})
 $Sync.Log = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
@@ -137,16 +175,20 @@ function Disable-Task([string]$Path, [string]$Name) {
 
 # ---------- hardware
 function Get-HwInfo {
-    $cs  = Get-CimInstance Win32_ComputerSystem
-    $os  = Get-CimInstance Win32_OperatingSystem
-    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+    # pedir solo las propiedades necesarias: Win32_Processor completo tarda ~1 s hasta en PCs rapidas
+    $cs  = Get-CimInstance Win32_ComputerSystem -Property Manufacturer, Model, TotalPhysicalMemory
+    $os  = Get-CimInstance Win32_OperatingSystem -Property Caption, BuildNumber
+    $cpu = Get-CimInstance Win32_Processor -Property Name, NumberOfCores, NumberOfLogicalProcessors | Select-Object -First 1
     $cv  = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $ver = if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId }
     $media = 'Unspecified'
     try {
-        $part = Get-Partition -DriveLetter ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop
-        $pd = Get-PhysicalDisk | Where-Object { $_.DeviceId -eq [string]$part.DiskNumber } | Select-Object -First 1
-        if ($pd) { $media = [string]$pd.MediaType }
+        # consulta directa a WMI: mucho mas rapido que cargar el modulo Storage (Get-PhysicalDisk)
+        $ns = 'root\Microsoft\Windows\Storage'
+        $dl = $env:SystemDrive.TrimEnd(':')
+        $part = Get-CimInstance -Namespace $ns -ClassName MSFT_Partition -ErrorAction Stop | Where-Object { [string]$_.DriveLetter -eq $dl } | Select-Object -First 1
+        $pd = Get-CimInstance -Namespace $ns -ClassName MSFT_PhysicalDisk -ErrorAction Stop | Where-Object { [string]$_.DeviceId -eq [string]$part.DiskNumber } | Select-Object -First 1
+        if ($pd) { $media = switch ([int]$pd.MediaType) { 3 { 'HDD' } 4 { 'SSD' } 5 { 'SCM' } default { 'Unspecified' } } }
     } catch {}
     [pscustomobject]@{
         Modelo  = "$($cs.Manufacturer) $($cs.Model)".Trim()
@@ -1579,6 +1621,7 @@ $Script:MetricDefs = @(
 try {
     $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $Xaml))
 } catch {
+    Close-Splash
     [System.Windows.MessageBox]::Show("No se pudo cargar la interfaz:`n$($_.Exception.Message)", $Brand.Name, 'OK', 'Error') | Out-Null
     return
 }
@@ -2232,6 +2275,9 @@ foreach ($p in $Script:PageNames) {
     $ui["Nav$p"].Add_Checked({
         $target = $this.Name.Substring(3)
         foreach ($q in $Script:PageNames) { $ui["Page$q"].Visibility = $(if ($q -eq $target) { 'Visible' } else { 'Collapsed' }) }
+        if ($target -eq 'Tweaks' -and -not $Script:TweaksBuilt) { Build-Tweaks; $Script:TweaksBuilt = $true }
+        if ($target -eq 'Apps' -and -not $Script:AppsBuilt) { Build-Apps; $Script:AppsBuilt = $true }
+        if ($target -eq 'Clean' -and -not $Script:CleanBuilt) { Build-Clean; $Script:CleanBuilt = $true }
         if ($target -eq 'Startup') { Build-Startup }
         if ($target -eq 'Report') { Build-Compare }
         if ($target -eq 'Bloat' -and -not $Script:BloatScanned -and -not $Sync.Job) { Start-BloatScan }
@@ -2429,18 +2475,13 @@ $Script:Timer.Add_Tick({
         }
     }
     $Sync.Tick++
-    if ($Sync.Tick % 20 -eq 0) { Update-Stats }
+    if ($Sync.Tick % 33 -eq 0) { Update-Stats }
 })
 
 # =====================================================================================
 #  ARRANQUE
 # =====================================================================================
 Build-Home
-Build-Tweaks
-Build-Apps
-Build-Clean
-Update-Stats
-if (-not (Test-Path $Script:BeforeFile)) { try { Save-BeforeMetrics } catch {} }
 Add-LogLine 'head' "$($Brand.Name) $($Brand.App) v$($Brand.Version) listo" -NoHistory
 Add-LogLine 'info' "$($HW.Modelo)  ·  $($HW.RAMGB) GB RAM  ·  disco $($Script:DiskTxt)  ·  $($HW.Windows)" -NoHistory
 Add-LogLine 'info' 'Empieza por "Optimizar ahora" en el Panel, o revisa cada sección del menú.' -NoHistory
@@ -2452,6 +2493,7 @@ if ($Script:Snapshot) {
         [pscustomobject]@{ Name = 'Microsoft.ZuneVideo'; Friendly = 'Películas y TV'; Default = $true },
         [pscustomobject]@{ Name = 'Microsoft.YourPhone'; Friendly = 'Tu teléfono / Enlace móvil'; Default = $false })
     Build-Bloat
+    Update-Stats
     Update-LicUI ([pscustomobject]@{ Edition = 'Home'; Licensed = $true; OemKey = 'XXXXX-XXXXX-XXXXX-XXXXX-ABCDE'; OemEdition = 'Home'; Match = $true })
     $ui.RepClient.Text = 'Juan Pérez'; $ui.RepPrice.Text = '$350 MXN'
     $window.WindowStartupLocation = 'Manual'; $window.Left = -5000; $window.Top = 0; $window.ShowActivated = $false
@@ -2475,6 +2517,13 @@ if ($Script:Snapshot) {
 }
 
 $window.Add_ContentRendered({
+    Close-Splash
+    $window.Activate() | Out-Null
+    $window.Dispatcher.BeginInvoke([action] {
+        Update-Stats
+        if (-not (Test-Path $Script:BeforeFile)) { try { Save-BeforeMetrics } catch {} }
+        Add-LogLine 'skip' ('Abierto en {0:N1} s' -f $Script:StartClock.Elapsed.TotalSeconds) -NoHistory
+    }, [System.Windows.Threading.DispatcherPriority]::Background) | Out-Null
     Start-Work -Title 'Verificando activación' -Quiet -Work { $Sync.LicInfo = Get-LicInfo } -OnDone { Update-LicUI $Sync.LicInfo }
 })
 $Script:Timer.Start()
