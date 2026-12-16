@@ -1,4 +1,17 @@
-# emmdevcode PC Optimizer v2.1
+# emmdevcode PC Optimizer
+
+## Abrir en cualquier PC
+
+1. Abre **cmd** (tecla Windows, escribe `cmd` y Enter).
+2. Copia este comando con el botón de la derecha, pégalo y presiona Enter:
+
+```
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/EmmDevCode/pc-optimizer/main/run.ps1 | iex"
+```
+
+3. Cuando Windows pregunte, dale **Sí**. El optimizador se abre solo.
+
+---
 
 Herramienta con interfaz gráfica para dejar Windows 10 / 11 rápido en equipos con pocos recursos, y entregarle al cliente un reporte profesional con tu marca.
 
@@ -16,16 +29,6 @@ $Brand = @{
 ```
 
 Pon tu contacto ahí. Sale en la app y en cada reporte que generes.
-
-## Abrirlo en cualquier PC (desde internet)
-
-Abre **cmd** o **PowerShell** y pega:
-
-```
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/EmmDevCode/pc-optimizer/main/run.ps1 | iex"
-```
-
-Descarga la última versión y la abre como administrador (acepta el permiso). No necesitas USB.
 
 ## Cómo usarlo con un cliente
 
